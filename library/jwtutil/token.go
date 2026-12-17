@@ -1,24 +1,34 @@
 package jwtutil
 
 import (
-	"github.com/soxft/busuanzi/library/tool"
-	"github.com/spf13/viper"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"strings"
+
+	"github.com/spf13/viper"
 )
 
-// Generate a token
-// not a standard JWT, only to prevent the fake data
+// Generate signs an identity with HMAC-SHA256. This is an opaque identity
+// token, not a JWT; keeping the identity stable preserves UV semantics.
 func Generate(userIdentity string) string {
-	sign := tool.Sha256(userIdentity, viper.GetString("bsz.secret"))
-	return userIdentity + "." + sign
+	mac := hmac.New(sha256.New, []byte(viper.GetString("bsz.secret")))
+	_, _ = mac.Write([]byte(userIdentity))
+	return userIdentity + "." + hex.EncodeToString(mac.Sum(nil))
 }
 
 func Check(token string) string {
-	arr := strings.Split(token, ".")
-	if len(arr) != 2 {
+	if len(token) == 0 || len(token) > 4096 {
 		return ""
 	}
-	if sign := tool.Sha256(arr[0], viper.GetString("bsz.secret")); sign != arr[1] {
+	arr := strings.Split(token, ".")
+	if len(arr) != 2 || arr[0] == "" {
+		return ""
+	}
+
+	expected := Generate(arr[0])
+	if subtle.ConstantTimeCompare([]byte(expected), []byte(token)) != 1 {
 		return ""
 	}
 	return arr[0]

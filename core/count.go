@@ -2,85 +2,102 @@ package core
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/redis/go-redis/v9"
 	"github.com/soxft/busuanzi/library/tool"
 	"github.com/soxft/busuanzi/process/redisutil"
 	"github.com/spf13/viper"
-	"strings"
 )
 
-// Count
-// @description return and count the number of users in the redis
-func Count(ctx context.Context, host string, path string, userIdentity string) Counts {
-	_redis := redisutil.RDB
-
+// Count increments and returns site/page counters in one Redis round trip.
+func Count(ctx context.Context, host string, path string, userIdentity string) (Counts, error) {
 	rk := getKeys(host, path)
+	pipe := redisutil.RDB.Pipeline()
 
-	// sitePV and pagePV 使用 Str / Zset 存储
-	sitePv, _ := _redis.Incr(ctx, rk.SitePvKey).Result()
-	pagePv, _ := _redis.ZIncrBy(ctx, rk.PagePvKey, 1, rk.PathUnique).Result()
+	sitePv := pipe.Incr(ctx, rk.SitePvKey)
+	pagePv := pipe.ZIncrBy(ctx, rk.PagePvKey, 1, rk.PathUnique)
+	pipe.PFAdd(ctx, rk.SiteUvKey, userIdentity)
+	pipe.PFAdd(ctx, rk.PageUvKey, userIdentity)
+	siteUv := pipe.PFCount(ctx, rk.SiteUvKey)
+	pageUv := pipe.PFCount(ctx, rk.PageUvKey)
 
-	// siteUv 和 pageUv 使用 HyperLogLog 存储
-	_redis.PFAdd(ctx, rk.SiteUvKey, userIdentity)
-	_redis.PFAdd(ctx, rk.PageUvKey, userIdentity)
-
-	// count siteUv and pageUv
-	siteUv, _ := _redis.PFCount(ctx, rk.SiteUvKey).Result()
-	pageUv, _ := _redis.PFCount(ctx, rk.PageUvKey).Result()
-
-	// setExpire
-	go setExpire(rk.SiteUvKey, rk.PageUvKey, rk.SitePvKey, rk.PagePvKey)
+	if _, err := pipe.Exec(ctx); err != nil {
+		return Counts{}, fmt.Errorf("increment counters: %w", err)
+	}
+	scheduleExpire(rk)
 
 	return Counts{
-		SitePv: sitePv,
-		SiteUv: siteUv,
-		PagePv: int64(pagePv),
-		PageUv: pageUv,
+		SitePv: sitePv.Val(),
+		SiteUv: siteUv.Val(),
+		PagePv: int64(pagePv.Val()),
+		PageUv: pageUv.Val(),
+	}, nil
+}
+
+// Put increments counters without returning their values.
+func Put(ctx context.Context, host string, path string, userIdentity string) error {
+	rk := getKeys(host, path)
+	pipe := redisutil.RDB.Pipeline()
+
+	pipe.Incr(ctx, rk.SitePvKey)
+	pipe.ZIncrBy(ctx, rk.PagePvKey, 1, rk.PathUnique)
+	pipe.PFAdd(ctx, rk.SiteUvKey, userIdentity)
+	pipe.PFAdd(ctx, rk.PageUvKey, userIdentity)
+
+	if _, err := pipe.Exec(ctx); err != nil {
+		return fmt.Errorf("increment counters: %w", err)
 	}
+	scheduleExpire(rk)
+	return nil
 }
 
-// Put
-// @description put data only
-func Put(ctx context.Context, host string, path string, userIdentity string) {
-	_redis := redisutil.RDB
-
+// Get returns counters without incrementing them in one Redis round trip.
+func Get(ctx context.Context, host string, path string) (Counts, error) {
 	rk := getKeys(host, path)
+	pipe := redisutil.RDB.Pipeline()
 
-	// sitePV and pagePV 使用 Str / Zset 存储
-	_redis.Incr(ctx, rk.SitePvKey)
-	_redis.ZIncrBy(ctx, rk.PagePvKey, 1, rk.PathUnique)
+	sitePv := pipe.Get(ctx, rk.SitePvKey)
+	pagePv := pipe.ZScore(ctx, rk.PagePvKey, rk.PathUnique)
+	siteUv := pipe.PFCount(ctx, rk.SiteUvKey)
+	pageUv := pipe.PFCount(ctx, rk.PageUvKey)
 
-	// siteUv 和 pageUv 使用 HyperLogLog 存储
-	_redis.PFAdd(ctx, rk.SiteUvKey, userIdentity)
-	_redis.PFAdd(ctx, rk.PageUvKey, userIdentity)
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+		return Counts{}, fmt.Errorf("read counters: %w", err)
+	}
 
-	// setExpire
-	go setExpire(rk.SiteUvKey, rk.PageUvKey, rk.SitePvKey, rk.PagePvKey)
-	return
-}
+	sitePvValue, err := sitePv.Int64()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return Counts{}, fmt.Errorf("read site pv: %w", err)
+	}
+	pagePvValue, err := pagePv.Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return Counts{}, fmt.Errorf("read page pv: %w", err)
+	}
+	if err := siteUv.Err(); err != nil {
+		return Counts{}, fmt.Errorf("read site uv: %w", err)
+	}
+	if err := pageUv.Err(); err != nil {
+		return Counts{}, fmt.Errorf("read page uv: %w", err)
+	}
 
-// Get bsz counts
-func Get(ctx context.Context, host string, path string) Counts {
-	_redis := redisutil.RDB
-
-	rk := getKeys(host, path)
-
-	// sitePV and pagePV 使用 Str / Zset 存储
-	sitePv, _ := _redis.Get(ctx, rk.SitePvKey).Int64()
-	pagePv, _ := _redis.ZScore(ctx, rk.PagePvKey, rk.PathUnique).Result()
-
-	// count siteUv and pageUv
-	siteUv, _ := _redis.PFCount(ctx, rk.SiteUvKey).Result()
-	pageUv, _ := _redis.PFCount(ctx, rk.PageUvKey).Result()
-
-	// setExpire
-	go setExpire(rk.SiteUvKey, rk.PageUvKey, rk.SitePvKey, rk.PagePvKey)
-
+	scheduleExpire(rk)
 	return Counts{
-		SitePv: sitePv,
-		SiteUv: siteUv,
-		PagePv: int64(pagePv),
-		PageUv: pageUv,
+		SitePv: sitePvValue,
+		SiteUv: siteUv.Val(),
+		PagePv: int64(pagePvValue),
+		PageUv: pageUv.Val(),
+	}, nil
+}
+
+func scheduleExpire(rk RKeys) {
+	// Avoid allocating a goroutine for every request when expiration is disabled.
+	if viper.GetInt("bsz.expire") == 0 {
+		return
 	}
+	go setExpire(rk.SiteUvKey, rk.PageUvKey, rk.SitePvKey, rk.PagePvKey)
 }
 
 func getKeys(host string, path string) RKeys {

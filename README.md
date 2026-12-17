@@ -19,9 +19,9 @@ Support multiple running methods: compile and run from source code, run with Doc
 
 ### Quick Start with Docker
 
-1. Edit the `docker-compose.yaml` file with your own configuration.
-2. Run `docker-compose up -d` to start the service. 
-3. Visit `http://localhost:8080` to view the data.
+1. Copy `.env.example` to `.env` and set the secret, Redis password, and public `API_SERVER`.
+2. Run `docker compose up -d --build` to start the service.
+3. Visit `http://localhost:8080` to view the data. See [ANALYSIS.md](ANALYSIS.md) for hardening and production migration details.
 
 ## Usage
 
@@ -38,7 +38,7 @@ UV and PV data are stored in the following keys:
 | sitePv | String      | bsz:site_pv:md5(host)             |
 | siteUv | HyperLogLog | bsz:site_uv:md5(host)             |
 | pagePv | ZSet        | bsz:page_pv:md5(host) / md5(path) |
-| pageUv | HyperLogLog | bsz:site_uv:md5(host):md5(path)   |
+| pageUv | HyperLogLog | bsz:page_uv:md5(host):md5(path)   |
 
 ## Data Migration
 

@@ -1,0 +1,56 @@
+name: busuanzi
+
+# bsz.dusays.com: reuse the existing 1Panel Redis container. This file does
+# not create, replace, or migrate Redis data.
+services:
+  bsz:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
+    image: ${BSZ_IMAGE:-busuanzi:dusays}
+    restart: unless-stopped
+    init: true
+    ports:
+      # The existing OpenResty container uses host networking.
+      - "127.0.0.1:${BSZ_PORT:-18080}:8080"
+    environment:
+      API_SERVER: ${API_SERVER:-https://bsz.dusays.com}
+      WEB_ADDRESS: 0.0.0.0:8080
+      WEB_CORS: ${WEB_CORS:-*}
+      WEB_DEBUG: "false"
+      WEB_LOG: ${WEB_LOG:-true}
+      WEB_TRUSTEDPROXIES: ${WEB_TRUSTEDPROXIES:-127.0.0.1,::1}
+      REDIS_ADDRESS: ${REDIS_ADDRESS:-1Panel-redis-JUey:6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+      REDIS_DATABASE: ${REDIS_DATABASE:-0}
+      REDIS_TLS: ${REDIS_TLS:-false}
+      REDIS_PREFIX: ${REDIS_PREFIX:-bsz_transfer}
+      REDIS_MINIDLE: ${REDIS_MINIDLE:-2}
+      REDIS_MAXIDLE: ${REDIS_MAXIDLE:-10}
+      REDIS_MAXACTIVE: ${REDIS_MAXACTIVE:-50}
+      REDIS_MAXRETRIES: ${REDIS_MAXRETRIES:-3}
+      # Keep the deployed legacy layout or historical counters will not match.
+      BSZ_EXPIRE: ${BSZ_EXPIRE:-0}
+      BSZ_SECRET: ${BSZ_SECRET:?Set BSZ_SECRET in .env}
+      BSZ_ENCRYPT: ${BSZ_ENCRYPT:-MD532}
+      BSZ_PATHSTYLE: ${BSZ_PATHSTYLE:-false}
+    read_only: true
+    tmpfs:
+      - /app/dist:rw,noexec,nosuid,size=4m,uid=10001,gid=10001,mode=0755
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - 1panel
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  1panel:
+    external: true
+    name: 1panel-network

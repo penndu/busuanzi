@@ -29,7 +29,10 @@ func Init() {
 		log.Fatalf("read config file error: %s", err)
 	}
 
-	log.Printf("[INFO] Config loaded %s", viper.AllSettings())
+	log.Printf("[INFO] Config loaded from %s", configPath)
+	if viper.GetString("bsz.secret") == "" || viper.GetString("bsz.secret") == "bsz" || len(viper.GetString("bsz.secret")) < 32 {
+		log.Print("[WARN] Bsz.Secret is empty, default, or shorter than 32 characters; set BSZ_SECRET to a long random value")
+	}
 
 	DEBUG = viper.GetBool("debug")
 }

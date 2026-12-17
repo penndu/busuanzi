@@ -15,6 +15,23 @@
 
 支持多种运行方式: 源码编译运行, Docker 运行. 详见: [安装方法](https://gitee.com/soxft/busuanzi/wikis/install)
 
+### 本仓库 Docker 部署
+
+```bash
+cp .env.example .env
+# 修改 .env 中的密钥、Redis 密码和 API_SERVER
+docker compose up -d --build
+```
+
+`bsz.dusays.com` 复用现有 1Panel Redis 时：
+
+```bash
+cp .env.dusays.example .env.dusays
+docker compose --env-file .env.dusays -f docker-compose.dusays.yaml up -d --build
+```
+
+专用配置保留 `bsz_transfer + MD532 + PathStyle=false`，请勿在迁移历史数据时改成默认值。完整的性能、安全、扩展分析与迁移/回滚步骤见 [ANALYSIS.md](ANALYSIS.md)。
+
 ## 使用方式
 
 支持多种自定义属性, 兼容 pjax 网页, 支持自定义 标签前缀. 详见: [使用文档](https://gitee.com/soxft/busuanzi/wikis/usage)
@@ -30,7 +47,7 @@
 | sitePv | String      | bsz:site_pv:md5(host)             |
 | siteUv | HyperLogLog | bsz:site_uv:md5(host)             |
 | pagePv | ZSet        | bsz:page_pv:md5(host) / md5(path) |
-| pageUv | HyperLogLog | bsz:site_uv:md5(host):md5(path)   |
+| pageUv | HyperLogLog | bsz:page_uv:md5(host):md5(path)   |
 
 
 ## 其他

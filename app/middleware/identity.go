@@ -19,14 +19,18 @@ func Identity() gin.HandlerFunc {
 			// generate jwt token
 			userIdentity = getUserIdentity(c)
 			setBszIdentity(c, userIdentity)
-		} else {
-			token := strings.Replace(tokenTmp, "Bearer ", "", -1)
+		} else if len(tokenTmp) <= 4096 {
+			token := strings.TrimPrefix(tokenTmp, "Bearer ")
 			// check if token is illegal
 			if userIdentity = jwtutil.Check(token); userIdentity == "" {
 				// fake data, regenerate jwt token
 				userIdentity = getUserIdentity(c)
 				setBszIdentity(c, userIdentity)
 			}
+		}
+		if userIdentity == "" {
+			userIdentity = getUserIdentity(c)
+			setBszIdentity(c, userIdentity)
 		}
 		c.Set("user_identity", userIdentity)
 		c.Next()

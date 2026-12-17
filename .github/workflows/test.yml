@@ -24,7 +24,7 @@ jobs:
           file: ./Dockerfile
           push: false
           tags: |
-            xcsoft/busuanzi:${{ github.ref_name }}
+            penndu/busuanzi:${{ github.ref_name }}
   build:
     runs-on: ubuntu-latest
     steps:
@@ -34,7 +34,12 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: 1.22
+          go-version: 1.26.12
+
+      - name: Test and vet
+        run: |
+          go test ./...
+          go vet ./...
 
       - name: Build
         run: |

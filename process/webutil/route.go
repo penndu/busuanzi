@@ -19,6 +19,7 @@ func initRoute(r *gin.Engine) {
 	// 仿原版 Jsonp 请求模式
 	r.GET("/jsonp", controller.JsonpHandler)
 	r.GET("/ping", controller.PingHandler)
+	r.GET("/readyz", controller.ReadyHandler)
 
 	static := r.Group("/")
 	{

@@ -23,7 +23,12 @@ func Init() {
 		MaxIdleConns:    viper.GetInt("redis.MaxIdle"),
 		MaxRetries:      viper.GetInt("redis.MaxRetries"),
 		MaxActiveConns:  viper.GetInt("redis.MaxActive"),
+		DialTimeout:     3 * time.Second,
+		ReadTimeout:     2 * time.Second,
+		WriteTimeout:    2 * time.Second,
+		PoolTimeout:     3 * time.Second,
 		ConnMaxLifetime: 5 * time.Minute,
+		ConnMaxIdleTime: 5 * time.Minute,
 	}
 	if viper.GetBool("redis.tls") {
 		option.TLSConfig = &tls.Config{
@@ -36,7 +41,9 @@ func Init() {
 	RDB = rdb
 
 	// test redis
-	pong, err := rdb.Ping(context.Background()).Result()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	pong, err := rdb.Ping(ctx).Result()
 	if err != nil {
 		log.Fatalf("[ERROR] Redis ping failed: %v", err)
 	}

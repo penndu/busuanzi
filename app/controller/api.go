@@ -2,22 +2,43 @@ package controller
 
 import (
 	"encoding/json"
+	"log"
+	"net/http"
 	"net/url"
+	"regexp"
 
 	"github.com/gin-gonic/gin"
 	"github.com/soxft/busuanzi/core"
 	"github.com/soxft/busuanzi/library/tool"
 )
 
+const (
+	maxRefererLength = 8192
+	maxPathLength    = 4096
+)
+
+var jsonpCallbackPattern = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*$`)
+
 var defaultData = gin.H{
 	"project": "https://github.com/soxft/busuanzi",
 	"usage":   "https://github.com/soxft/busuanzi/wiki/usage",
 }
 
+func parseReferer(raw string) (string, string, bool) {
+	if raw == "" || len(raw) > maxRefererLength {
+		return "", "", false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || len(u.Path) > maxPathLength {
+		return "", "", false
+	}
+	return u.Host, u.Path, true
+}
+
 func ApiHandler(c *gin.Context) {
-	var referer = c.Request.Header.Get("x-bsz-referer")
-	if referer == "" {
-		c.JSON(200, gin.H{
+	host, path, ok := parseReferer(c.Request.Header.Get("x-bsz-referer"))
+	if !ok {
+		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": "invalid referer",
 			"data":    defaultData,
@@ -25,28 +46,16 @@ func ApiHandler(c *gin.Context) {
 		return
 	}
 
-	u, err := url.Parse(referer)
+	counts, err := core.Count(c.Request.Context(), host, path, c.GetString("user_identity"))
 	if err != nil {
-		c.JSON(200, gin.H{
+		log.Printf("[ERROR] count request failed: %v", err)
+		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"success": false,
-			"message": "unable to parse referer",
-			"data":    defaultData,
-		})
-		return
-	} else if u.Host == "" {
-		c.JSON(200, gin.H{
-			"success": false,
-			"message": "invalid referer",
+			"message": "counter service unavailable",
 			"data":    defaultData,
 		})
 		return
 	}
-
-	var host = u.Host
-	var path = u.Path
-
-	// count
-	counts := core.Count(c, host, path, c.GetString("user_identity"))
 
 	// json
 	c.JSON(200, gin.H{
@@ -63,36 +72,27 @@ func ApiHandler(c *gin.Context) {
 
 // PutHandler 仅提交数据, 不做返回
 func PutHandler(c *gin.Context) {
-	var referer = c.Request.Header.Get("x-bsz-referer")
-	if referer == "" {
-		c.Status(400)
+	host, path, ok := parseReferer(c.Request.Header.Get("x-bsz-referer"))
+	if !ok {
+		c.Status(http.StatusBadRequest)
 		return
 	}
 
-	u, err := url.Parse(referer)
-	if err != nil {
-		c.Status(400)
-		return
-	} else if u.Host == "" {
-		c.Status(400)
+	// Keep the request context and response lifecycle aligned. The previous
+	// background goroutine could access a recycled gin.Context after return.
+	if err := core.Put(c.Request.Context(), host, path, c.GetString("user_identity")); err != nil {
+		log.Printf("[ERROR] put request failed: %v", err)
+		c.Status(http.StatusServiceUnavailable)
 		return
 	}
-
-	var host = u.Host
-	var path = u.Path
-
-	// count
-	go core.Put(c, host, path, c.GetString("user_identity"))
-
-	// json
-	c.Status(204)
+	c.Status(http.StatusNoContent)
 }
 
 // GetHandler 仅获取数据, 不增加
 func GetHandler(c *gin.Context) {
-	var referer = c.Request.Header.Get("x-bsz-referer")
-	if referer == "" {
-		c.JSON(200, gin.H{
+	host, path, ok := parseReferer(c.Request.Header.Get("x-bsz-referer"))
+	if !ok {
+		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": "invalid referer",
 			"data":    defaultData,
@@ -100,28 +100,16 @@ func GetHandler(c *gin.Context) {
 		return
 	}
 
-	u, err := url.Parse(referer)
+	counts, err := core.Get(c.Request.Context(), host, path)
 	if err != nil {
-		c.JSON(200, gin.H{
+		log.Printf("[ERROR] get request failed: %v", err)
+		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"success": false,
-			"message": "unable to parse referer",
-			"data":    defaultData,
-		})
-		return
-	} else if u.Host == "" {
-		c.JSON(200, gin.H{
-			"success": false,
-			"message": "invalid referer",
+			"message": "counter service unavailable",
 			"data":    defaultData,
 		})
 		return
 	}
-
-	var host = u.Host
-	var path = u.Path
-
-	// count
-	counts := core.Get(c, host, path)
 
 	// json
 	c.JSON(200, gin.H{
@@ -137,26 +125,30 @@ func GetHandler(c *gin.Context) {
 }
 
 func JsonpHandler(c *gin.Context) {
-	c.Header("Content-Type", "application/javascript")
+	c.Header("Content-Type", "application/javascript; charset=utf-8")
 
 	callback := c.Query("callback")
 	if callback == "" {
-		c.String(200, "try{console.error('%s')}catch{}", "missing callback parameter")
+		c.String(http.StatusOK, "try{console.error('%s')}catch{}", "missing callback parameter")
+		return
+	}
+	if len(callback) > 128 || !jsonpCallbackPattern.MatchString(callback) {
+		c.String(http.StatusBadRequest, "try{console.error('%s')}catch{}", "invalid callback parameter")
 		return
 	}
 
-	u, err := url.Parse(c.GetHeader("Referer"))
+	host, path, ok := parseReferer(c.GetHeader("Referer"))
+	if !ok {
+		c.String(http.StatusOK, "try{console.error('%s')}catch{}", "invalid referer")
+		return
+	}
+
+	counts, err := core.Count(c.Request.Context(), host, path, tool.Md5(c.ClientIP()+c.Request.UserAgent()))
 	if err != nil {
-		c.String(200, "try{console.error('%s')}catch{}", "unable to parse referer")
-		return
-	} else if u.Host == "" {
-		c.String(200, "try{console.error('%s')}catch{}", "invalid referer")
+		log.Printf("[ERROR] jsonp request failed: %v", err)
+		c.String(http.StatusServiceUnavailable, "try{console.error('%s')}catch{}", "counter service unavailable")
 		return
 	}
-
-	var host = u.Host
-	var path = u.Path
-	counts := core.Count(c, host, path, tool.Md5(c.ClientIP()+c.Request.UserAgent()))
 
 	data := gin.H{
 		"site_pv": counts.SitePv,
