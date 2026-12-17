@@ -4,12 +4,7 @@ name: busuanzi
 # not create, replace, or migrate Redis data.
 services:
   bsz:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
-    image: ${BSZ_IMAGE:-busuanzi:dusays}
+    image: penndu/busuanzi:latest
     restart: unless-stopped
     init: true
     ports:
